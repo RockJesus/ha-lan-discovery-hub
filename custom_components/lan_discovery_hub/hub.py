@@ -775,6 +775,11 @@ class DiscoveryHub:
                         kind="dhcp",
                         detail=lease.host or lease.ip,
                         host=lease.host,
+                        # The address and hardware address are what make this
+                        # land on the record the scan already found; without
+                        # them the lease would create a second entry.
+                        ip=record.ip or lease.ip,
+                        mac=record.mac or lease.mac,
                         props={"hostname": lease.host, "ip": lease.ip},
                         unique_instance=False,
                         )

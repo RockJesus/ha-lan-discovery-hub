@@ -971,7 +971,7 @@ class DeviceRegistry:
             if not keys:
                 continue
             claimed = {
-                service.props.get("hostname")
+                normalize_host(service.props.get("hostname"))
                 for key in keys
                 for service in (record.services.get(key),)
                 if service is not None
@@ -979,10 +979,14 @@ class DeviceRegistry:
             claimed.discard(None)
             for key in keys:
                 record.services.pop(key, None)
-            if record.hostname in claimed:
+            # Compare in the same normalised form the lease was stored in:
+            # the table keeps the device's capitalisation, the record does not.
+            if record.hostname and normalize_host(record.hostname) in claimed:
                 record.hostname = None
-            if record.host in claimed:
+            if record.host and normalize_host(record.host) in claimed:
                 record.host = None
+            if record.name and normalize_host(record.name) in claimed:
+                record.name = ""
             cleared += 1
         if cleared:
             self.normalize_names()
