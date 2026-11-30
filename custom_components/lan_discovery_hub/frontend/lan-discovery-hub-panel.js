@@ -35,6 +35,8 @@ const STRINGS = {
     "lease_placeholder": "192.168.1.24   aa:bb:cc:dd:ee:ff   living-room-tv   在线",
     "lease_addnew": "Also add devices this panel has not seen yet",
     "lease_run": "Import",
+    "lease_undo": "Undo last import",
+    "lease_undone": "Forgot the hostnames from {cleared} devices.",
     "lease_empty": "No device row found in the pasted text.",
     "lease_done": "{matched} of {total} leases matched · {filled} got a hostname · {added} added · {skipped} skipped",
     "lease_failed": "Import failed: {err}",
@@ -145,6 +147,8 @@ const STRINGS = {
     "lease_placeholder": "192.168.1.24   aa:bb:cc:dd:ee:ff   客厅电视   在线",
     "lease_addnew": "把面板还没发现的设备也加进台账",
     "lease_run": "导入",
+    "lease_undo": "撤销上次导入",
+    "lease_undone": "已撤销 {cleared} 台设备上的租约主机名。",
     "lease_empty": "粘贴的内容里没有识别出设备行。",
     "lease_done": "{total} 条租约，匹配 {matched} 台 · 补上主机名 {filled} 台 · 新增 {added} 台 · 跳过 {skipped} 条",
     "lease_failed": "导入失败：{err}",
@@ -373,6 +377,17 @@ class LanDiscoveryHubPanel extends HTMLElement {
         added: result.added ?? 0,
         skipped: result.skipped ?? 0,
       });
+    } catch (err) {
+      this._message = this._t("lease_failed", { err: err?.message || err });
+    }
+    await this._load();
+  }
+
+  async _undoLeaseImport() {
+    try {
+      const result = await this._call("undo_leases", {});
+      this._leasing = null;
+      this._message = this._t("lease_undone", { cleared: result.cleared ?? 0 });
     } catch (err) {
       this._message = this._t("lease_failed", { err: err?.message || err });
     }
@@ -893,6 +908,7 @@ class LanDiscoveryHubPanel extends HTMLElement {
                   ${this._t("lease_addnew")}
                 </label>
                 <div class="row">
+                  <button class="ghost" data-act="lease-undo">${this._t("lease_undo")}</button>
                   <button class="ghost" data-act="lease-cancel">${this._t("cancel")}</button>
                   <button class="primary" data-act="lease-run">${this._t("lease_run")}</button>
                 </div>
@@ -1207,6 +1223,7 @@ class LanDiscoveryHubPanel extends HTMLElement {
       return undefined;
     }
     if (act === "lease-run") return this._runLeaseImport();
+    if (act === "lease-undo") return this._undoLeaseImport();
     if (act === "rename-cancel") return this._cancelRename();
     if (act === "rename-commit") return this._commitRename();
 

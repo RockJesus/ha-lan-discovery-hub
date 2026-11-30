@@ -28,6 +28,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_catalog_refresh)
     websocket_api.async_register_command(hass, websocket_http_probe)
     websocket_api.async_register_command(hass, websocket_import_leases)
+    websocket_api.async_register_command(hass, websocket_undo_leases)
 
 
 def _hub_or_error(connection: Any, msg: dict[str, Any]) -> Any:
@@ -255,3 +256,15 @@ async def websocket_import_leases(
         return
     result = await hub.async_import_leases(text, bool(msg.get("add_new")))
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/undo_leases"})
+@websocket_api.async_response
+async def websocket_undo_leases(
+    hass: HomeAssistant, connection: Any, msg: dict[str, Any]
+) -> None:
+    """Undo a lease import: drop the hostnames the table claimed."""
+    hub = _hub_or_error(connection, msg)
+    if hub is None:
+        return
+    connection.send_result(msg["id"], await hub.async_undo_leases())

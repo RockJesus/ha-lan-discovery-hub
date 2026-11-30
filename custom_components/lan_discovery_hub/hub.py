@@ -767,6 +767,18 @@ class DiscoveryHub:
                 added += 1
             else:
                 matched += 1
+                # A visible lease entry: the panel can say where the hostname
+                # came from, and undo can find exactly what to forget.
+                registry.upsert(
+                    Observation(
+                        source=SOURCE_LEASE,
+                        kind="dhcp",
+                        detail=lease.host or lease.ip,
+                        host=lease.host,
+                        props={"hostname": lease.host, "ip": lease.ip},
+                        unique_instance=False,
+                        )
+                )
                 # The lease table usually knows the hostname the interface
                 # name never told us, so make it visible on the panel.
                 if registry.set_identity(
@@ -809,6 +821,13 @@ class DiscoveryHub:
             "skipped": len(skipped),
             "skipped_ips": skipped[:20],
         }
+
+    async def async_undo_leases(self) -> dict[str, Any]:
+        """Throw away every hostname a pasted table added."""
+        cleared = self.registry.drop_lease_identity()
+        if cleared:
+            await self._async_save()
+        return {"cleared": cleared}
 
     # ------------------------------------------------------------------ views
 

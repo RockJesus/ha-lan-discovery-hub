@@ -241,7 +241,7 @@ def channel_label(channel: str | None, lang: str = EN) -> str:
     if entry is None:
         return channel or ""
     return entry.get(lang) or entry.get(EN)
-_LAN_CHANNELS = ("lease", "mdns", "ssdp", "probe", "arp")
+_LAN_CHANNELS = ("mdns", "ssdp", "probe", "arp", "lease")
 _OFFLAN_CHANNELS = ("mqtt", "ble", "serial")
 
 
@@ -955,6 +955,38 @@ class DeviceRegistry:
             record.name = name
             changed = True
         return changed
+
+    def drop_lease_identity(self) -> int:
+        """Forget everything a pasted DHCP table claimed.
+
+        Hostnames learned from a lease are dropped, but only when the stored
+        value still equals what the lease said: a hostname a live scan proved
+        afterwards must not be thrown away with it.
+        """
+        cleared = 0
+        for record in self.records.values():
+            keys = [
+                key for key, service in record.services.items() if service.source == "lease"
+            ]
+            if not keys:
+                continue
+            claimed = {
+                service.props.get("hostname")
+                for key in keys
+                for service in (record.services.get(key),)
+                if service is not None
+            }
+            claimed.discard(None)
+            for key in keys:
+                record.services.pop(key, None)
+            if record.hostname in claimed:
+                record.hostname = None
+            if record.host in claimed:
+                record.host = None
+            cleared += 1
+        if cleared:
+            self.normalize_names()
+        return cleared
 
     def get(self, device_id: str) -> DeviceRecord | None:
         """Return a record by id."""
