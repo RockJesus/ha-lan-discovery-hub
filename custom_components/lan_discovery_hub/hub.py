@@ -149,9 +149,10 @@ class DiscoveryHub:
         await self.matcher.async_load_maps(self.hass)
         # Directory walking and the 45k-line OUI table are blocking I/O: keep
         # both off the event loop.
-        self._installed_domains = await self.hass.async_add_executor_job(
-            _installed_domains, self.hass
-        )
+        # One executor pass fills both the domain set and every manifest name;
+        # matching afterwards is pure memory work.
+        await self.matcher.async_load_installed(self.hass)
+        self._installed_domains = self.matcher.installed_domains
         self._oui_ready = await self.hass.async_add_executor_job(
             vendor_for_mac, "00:00:00"
         )
@@ -808,19 +809,4 @@ def async_get_hub(hass: HomeAssistant) -> DiscoveryHub | None:
     return next(iter(hubs.values()), None)
 
 
-def _installed_domains(hass: Any) -> set[str]:
-    """Domains that exist in this installation, core or custom."""
-    domains: set[str] = set()
-    try:
-        import homeassistant  # noqa: PLC0415
 
-        core = Path(homeassistant.__file__).parent / "components"
-        domains.update(entry.name for entry in core.iterdir() if entry.is_dir())
-    except (ImportError, OSError):  # pragma: no cover
-        pass
-    try:
-        custom = Path(hass.config.config_dir) / "custom_components"
-        domains.update(entry.name for entry in custom.iterdir() if entry.is_dir())
-    except (AttributeError, OSError):  # pragma: no cover
-        pass
-    return domains

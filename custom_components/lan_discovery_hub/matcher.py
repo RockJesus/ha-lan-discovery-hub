@@ -92,7 +92,10 @@ class IntegrationMatcher:
         # never does blocking file I/O inside the event loop.
         self._curated: list[dict[str, Any]] | None = None
         self._user: list[dict[str, Any]] | None = None
-        self._display_names: dict[str, str | None] = {}
+        # Filled once during setup, in the executor. Matching runs per
+        # observation and must never touch the filesystem.
+        self._display_names: dict[str, str] = {}
+        self._installed: set[str] | None = None
         self._lang = EN
 
     def _read_maps(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -103,12 +106,73 @@ class IntegrationMatcher:
         )
 
     def _ensure_maps(self) -> None:
-        if self._curated is None or self._user is None:
-            self._curated, self._user = self._read_maps()
+        """Map access for callers that were never awaited through setup.
+
+        It must not read files: this runs inside the event loop, and an
+        unloaded map only means "no curated fingerprints yet", never a reason
+        to block the loop.
+        """
+        if self._curated is None:
+            self._curated = []
+        if self._user is None:
+            self._user = []
 
     async def async_load_maps(self, hass: Any) -> None:
         """Read the curated/user maps in the executor."""
         self._curated, self._user = await hass.async_add_executor_job(self._read_maps)
+
+    def _scan_installed(self, config_dir: str | None) -> tuple[set[str], dict[str, str]]:
+        """Domains that exist here and their manifest names (blocking, executor only).
+
+        HA flags any ``Path.read_text`` that happens inside the event loop, so
+        this runs once at setup and matching then works from plain dicts.
+        """
+        domains: set[str] = set()
+        names: dict[str, str] = {}
+        roots: list[Path] = []
+        try:
+            import homeassistant  # noqa: PLC0415
+
+            core_dir = getattr(homeassistant, "__file__", None)
+            if core_dir:
+                roots.append(Path(core_dir).parent / "components")
+        except (ImportError, OSError):  # pragma: no cover
+            pass
+        if config_dir:
+            roots.append(Path(config_dir) / "custom_components")
+        for root in roots:
+            try:
+                entries = list(root.iterdir())
+            except OSError:  # pragma: no cover
+                continue
+            for entry in entries:
+                if not entry.is_dir():
+                    continue
+                domains.add(entry.name)
+                if entry.name in names:
+                    continue
+                manifest = entry / "manifest.json"
+                try:
+                    data = json.loads(manifest.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                label = data.get("name")
+                if isinstance(label, str) and label:
+                    names[entry.name] = label
+        return domains, names
+
+    async def async_load_installed(self, hass: Any) -> None:
+        """Scan installed domains and manifest names off the event loop."""
+        config_dir = None
+        try:
+            config_dir = hass.config.config_dir
+        except AttributeError:  # pragma: no cover
+            pass
+        installed, names = await hass.async_add_executor_job(
+            self._scan_installed, config_dir
+        )
+        self._installed = installed
+        self._display_names = names
 
     # ------------------------------------------------------------------ core
 
@@ -343,28 +407,22 @@ class IntegrationMatcher:
     # ------------------------------------------------------------- available
 
     def integration_present(self, hass: Any, domain: str) -> bool:
-        """Whether the integration exists in this HA installation at all.
+        """Whether the integration exists in this installation at all.
 
-        This mirrors what official discovery can reach: core integrations ship
-        with the image, custom ones only after they were downloaded. Checking
-        the filesystem is the cheapest reliable way that does not require
-        starting a config flow.
+        Answered from the set scanned at setup. An unknown answer returns True
+        on purpose: telling the owner to install something already present is
+        worse than offering the setup page of one that is missing.
         """
         if not domain:
             return False
-        try:
-            import homeassistant  # noqa: PLC0415
+        if self._installed is None:  # pragma: no cover - setup always fills it
+            return True
+        return domain in self._installed
 
-            core = Path(homeassistant.__file__).parent / "components" / domain
-            if core.is_dir():
-                return True
-        except (ImportError, OSError):  # pragma: no cover
-            pass
-        try:
-            custom = Path(hass.config.config_dir) / "custom_components" / domain
-            return custom.is_dir()
-        except (AttributeError, OSError):  # pragma: no cover
-            return False
+    @property
+    def installed_domains(self) -> set[str]:
+        """Domains scanned at setup (empty before setup finishes)."""
+        return set(self._installed or ())
 
     def set_language(self, lang: str) -> None:
         """Pick the language used for generated evidence text."""
@@ -375,37 +433,7 @@ class IntegrationMatcher:
         return text.format(**fmt) if fmt else text
 
     def display_name(self, hass: Any, domain: str) -> str | None:
-        """Human readable integration name from its manifest."""
+        """Human readable integration name, from the setup-time scan only."""
         if not domain:
             return None
-        if domain in self._display_names:
-            return self._display_names[domain]
-
-        name: str | None = None
-        paths: list[Path] = []
-        try:
-            import homeassistant  # noqa: PLC0415
-
-            paths.append(
-                Path(homeassistant.__file__).parent / "components" / domain
-            )
-        except (ImportError, OSError):  # pragma: no cover
-            pass
-        try:
-            paths.append(Path(hass.config.config_dir) / "custom_components" / domain)
-        except (AttributeError, OSError):  # pragma: no cover
-            pass
-
-        for path in paths:
-            manifest = path / "manifest.json"
-            if not manifest.is_file():
-                continue
-            try:
-                data = json.loads(manifest.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            name = data.get("name") or domain
-            break
-
-        self._display_names[domain] = name or domain
-        return self._display_names[domain]
+        return self._display_names.get(domain) or domain

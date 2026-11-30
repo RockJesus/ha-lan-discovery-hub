@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+import asyncio
 import hashlib
 import pathlib
 import re
@@ -109,6 +110,15 @@ def vendor_for_mac(mac: str | None) -> str | None:
     if len(key) < 6:
         return None
     if _OUI is None:
+        # The table is loaded once at setup inside the executor. Any call that
+        # still finds it empty is on the event loop, where a 45k-line read
+        # would stall every client; answer "unknown" instead of blocking.
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            return None
         table: dict[str, str] = {}
         try:
             path = pathlib.Path(__file__).with_name("oui.tsv")
