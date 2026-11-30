@@ -241,7 +241,7 @@ def channel_label(channel: str | None, lang: str = EN) -> str:
     if entry is None:
         return channel or ""
     return entry.get(lang) or entry.get(EN)
-_LAN_CHANNELS = ("mdns", "ssdp", "probe", "arp")
+_LAN_CHANNELS = ("lease", "mdns", "ssdp", "probe", "arp")
 _OFFLAN_CHANNELS = ("mqtt", "ble", "serial")
 
 
@@ -911,6 +911,50 @@ class DeviceRegistry:
             if mapped == device_id:
                 self._index.pop(alias, None)
         return True
+
+    def find(
+        self, *, mac: str | None = None, ip: str | None = None
+    ) -> DeviceRecord | None:
+        """Look a record up by MAC or address without creating anything."""
+        for alias in (
+            f"mac:{normalize_mac(mac)}" if mac else "",
+            f"ip:{normalize_ip(ip)}" if ip else "",
+        ):
+            if not alias:
+                continue
+            record = self.records.get(self._index.get(alias, ""))
+            if record is not None:
+                return record
+        return None
+
+    def set_identity(
+        self,
+        device_id: str,
+        *,
+        hostname: str | None = None,
+        host: str | None = None,
+        name: str | None = None,
+    ) -> bool:
+        """Record what the DHCP table says about a device.
+
+        Only fields that were empty are filled: a live scan is better evidence
+        than a lease row, so nothing observed on the wire is overwritten.
+        """
+        record = self.get(device_id)
+        if record is None:
+            return False
+        changed = False
+        hostname = normalize_host(hostname)
+        if hostname and record.hostname != hostname:
+            record.hostname = hostname
+            changed = True
+        if host and record.host != host:
+            record.host = normalize_host(host) or record.host
+            changed = True
+        if name and not record.name_override and _name_quality(name) > _name_quality(record.name):
+            record.name = name
+            changed = True
+        return changed
 
     def get(self, device_id: str) -> DeviceRecord | None:
         """Return a record by id."""

@@ -35,6 +35,8 @@ SOURCE_ARP: Final = "arp"
 SOURCE_BLE: Final = "ble"
 SOURCE_MQTT: Final = "mqtt"
 SOURCE_SERIAL: Final = "serial"
+# Not a scanner: a table pasted from the router, applied on demand.
+SOURCE_LEASE: Final = "lease"
 
 DEFAULT_SOURCES: Final = [
     SOURCE_MDNS,

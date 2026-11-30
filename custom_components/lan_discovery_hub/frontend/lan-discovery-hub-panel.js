@@ -29,6 +29,15 @@ const STRINGS = {
     "th_acts": "Actions",
     "sweep_title": "Full sweep",
     "sweep_body": "Every host in this /24 is probed one by one; it takes about 1–2 minutes and the panel may slow down.",
+    "lease_btn": "Router leases",
+    "lease_title": "Import DHCP leases",
+    "lease_hint": "Open your router's DHCP client list, select every row, paste it here. The address, MAC and hostname are picked out whatever the column order.",
+    "lease_placeholder": "192.168.1.24   aa:bb:cc:dd:ee:ff   living-room-tv   在线",
+    "lease_addnew": "Also add devices this panel has not seen yet",
+    "lease_run": "Import",
+    "lease_empty": "No device row found in the pasted text.",
+    "lease_done": "{matched} of {total} leases matched · {filled} got a hostname · {added} added · {skipped} skipped",
+    "lease_failed": "Import failed: {err}",
     "sweeping": "Sweeping the whole subnet…",
     "scanning": "Scanning…",
     "scan_done": "Scan finished",
@@ -130,6 +139,15 @@ const STRINGS = {
     "th_acts": "操作",
     "sweep_title": "全网段扫描",
     "sweep_body": "将逐个探测本网段每台主机，耗时约 1–2 分钟，期间面板可能变慢。",
+    "lease_btn": "导入租约",
+    "lease_title": "导入路由器 DHCP 租约",
+    "lease_hint": "打开路由器后台的「DHCP 客户端列表 / 已连接设备」，整表选中复制粘贴到这里。IP、MAC、主机名会按内容识别，不看列顺序。",
+    "lease_placeholder": "192.168.1.24   aa:bb:cc:dd:ee:ff   客厅电视   在线",
+    "lease_addnew": "把面板还没发现的设备也加进台账",
+    "lease_run": "导入",
+    "lease_empty": "粘贴的内容里没有识别出设备行。",
+    "lease_done": "{total} 条租约，匹配 {matched} 台 · 补上主机名 {filled} 台 · 新增 {added} 台 · 跳过 {skipped} 条",
+    "lease_failed": "导入失败：{err}",
     "sweeping": "正在全网段扫描…",
     "scanning": "正在扫描…",
     "scan_done": "扫描完成",
@@ -219,8 +237,17 @@ class LanDiscoveryHubPanel extends HTMLElement {
     this._narrow = false;
     this._confirm = null;
     this._picking = null;
+    this._leasing = null;
     this._catalog = {};
     this._render();
+  }
+
+  _esc(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
   _t(key, vars) {
@@ -319,6 +346,36 @@ class LanDiscoveryHubPanel extends HTMLElement {
     this._render();
     await this._call("scan", { full: Boolean(full) });
     this._message = this._t("scan_done");
+    await this._load();
+  }
+
+  async _runLeaseImport() {
+    const draft = this._leasing;
+    if (!draft) return;
+    const text = (draft.text || "").trim();
+    if (!text) {
+      this._message = this._t("lease_empty");
+      this._render();
+      return;
+    }
+    this._message = this._t("busy");
+    this._render();
+    try {
+      const result = await this._call("import_leases", {
+        text,
+        add_new: Boolean(draft.addNew),
+      });
+      this._leasing = null;
+      this._message = this._t("lease_done", {
+        total: result.total ?? 0,
+        matched: result.matched ?? 0,
+        filled: result.filled ?? 0,
+        added: result.added ?? 0,
+        skipped: result.skipped ?? 0,
+      });
+    } catch (err) {
+      this._message = this._t("lease_failed", { err: err?.message || err });
+    }
     await this._load();
   }
 
@@ -721,6 +778,10 @@ class LanDiscoveryHubPanel extends HTMLElement {
         .head h1 { margin:0; flex:1 1 auto; }
         .head .back { padding:4px 10px; font-size:13px; white-space:nowrap; }
         .modal .box.wide { width:min(560px, 94vw); }
+        .modal textarea { width:100%; box-sizing:border-box; margin-top:10px; padding:8px;
+          border-radius:8px; border:1px solid var(--divider-color);
+          background: var(--card-background-color); color: var(--primary-text-color);
+          font-family: ui-monospace, Menlo, Consolas, monospace; font-size:12px; resize:vertical; }
         .cands { max-height: 58vh; overflow:auto; margin: 6px 0 12px; }
         .cand { display:flex; gap:10px; align-items:flex-start; padding:8px 4px;
                 border-bottom:1px solid var(--divider-color); cursor:pointer; }
@@ -762,6 +823,7 @@ class LanDiscoveryHubPanel extends HTMLElement {
         <input type="search" placeholder="${this._t("filter")}" value="${this._filter}">
         <button data-act="scan">${this._t("rescan")}</button>
         <button data-act="sweep" class="ghost">${this._t("sweep")}</button>
+        <button data-act="lease" class="ghost">${this._t("lease_btn")}</button>
         <button data-act="integrations" class="ghost">${this._t("services")}</button>
         <label class="ignored-toggle" title="${this._t("group_hint")}">
           <input type="checkbox" data-act="toggle-grouped" ${this._grouped ? "checked" : ""}>
@@ -820,6 +882,25 @@ class LanDiscoveryHubPanel extends HTMLElement {
           : ""
       }
       ${
+        this._leasing
+          ? `<div class="modal">
+              <div class="box wide">
+                <h2>${this._t("lease_title")}</h2>
+                <div class="hint">${this._t("lease_hint")}</div>
+                <textarea id="lease-input" rows="8" placeholder="${this._t("lease_placeholder")}">${this._esc(this._leasing.text || "")}</textarea>
+                <label class="ignored-toggle">
+                  <input type="checkbox" data-act="lease-addnew" ${this._leasing.addNew ? "checked" : ""}>
+                  ${this._t("lease_addnew")}
+                </label>
+                <div class="row">
+                  <button class="ghost" data-act="lease-cancel">${this._t("cancel")}</button>
+                  <button class="primary" data-act="lease-run">${this._t("lease_run")}</button>
+                </div>
+              </div>
+            </div>`
+          : ""
+      }
+      ${
         this._renaming
           ? `<div class="modal">
               <div class="box">
@@ -858,6 +939,18 @@ class LanDiscoveryHubPanel extends HTMLElement {
         this._toggleCandidate(box.getAttribute("data-domain"), event.target.checked);
       });
     });
+    const leaseField = this.shadowRoot.querySelector("#lease-input");
+    if (leaseField) {
+      leaseField.addEventListener("input", (event) => {
+        if (this._leasing) this._leasing.text = event.target.value;
+      });
+    }
+    const leaseAdd = this.shadowRoot.querySelector("input[data-act=lease-addnew]");
+    if (leaseAdd) {
+      leaseAdd.addEventListener("change", (event) => {
+        if (this._leasing) this._leasing.addNew = event.target.checked;
+      });
+    }
     const renameField = this.shadowRoot.querySelector("#rename-input");
     if (renameField) {
       renameField.addEventListener("input", (event) => {
@@ -1101,6 +1194,19 @@ class LanDiscoveryHubPanel extends HTMLElement {
       this._render();
       return action ? action() : undefined;
     }
+    if (act === "lease") {
+      this._leasing = { text: "", addNew: false };
+      this._render();
+      const field = this.shadowRoot.querySelector("#lease-input");
+      if (field) field.focus();
+      return undefined;
+    }
+    if (act === "lease-cancel") {
+      this._leasing = null;
+      this._render();
+      return undefined;
+    }
+    if (act === "lease-run") return this._runLeaseImport();
     if (act === "rename-cancel") return this._cancelRename();
     if (act === "rename-commit") return this._commitRename();
 

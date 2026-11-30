@@ -16,6 +16,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 
 from .catalog import IntegrationCatalog
+from .leases import parse_leases
 from . import identity
 from .i18n import language_of, t
 from .const import (
@@ -35,6 +36,7 @@ from .const import (
     PROBE_PORTS,
     SOURCE_ARP,
     SOURCE_BLE,
+    SOURCE_LEASE,
     SOURCE_MDNS,
     SOURCE_MQTT,
     SOURCE_PROBE,
@@ -728,6 +730,85 @@ class DiscoveryHub:
             await self._async_save()
             self._async_notify()
         return changed
+
+    async def async_import_leases(
+        self, text: str, add_new: bool = False
+    ) -> dict[str, Any]:
+        """Apply a DHCP table pasted from the router.
+
+        The table only enriches what the scan already found unless ``add_new``
+        is set: a lease proves the device exists on this LAN, but a ledger full
+        of devices that never answered a probe would be noise.
+        """
+        leases = parse_leases(text)
+        registry = self.registry
+        matched = 0
+        added = 0
+        filled = 0
+        skipped: list[str] = []
+        for lease in leases:
+            record = registry.find(mac=lease.mac, ip=lease.ip)
+            if record is None:
+                if not add_new:
+                    skipped.append(lease.ip)
+                    continue
+                record, _ = registry.upsert(
+                    Observation(
+                        source=SOURCE_LEASE,
+                        kind="dhcp",
+                        detail=lease.host or lease.ip,
+                        name=lease.host,
+                        host=lease.host,
+                        ip=lease.ip,
+                        mac=lease.mac,
+                        unique_instance=False,
+                    )
+                )
+                added += 1
+            else:
+                matched += 1
+                # The lease table usually knows the hostname the interface
+                # name never told us, so make it visible on the panel.
+                if registry.set_identity(
+                    record.device_id,
+                    hostname=lease.host,
+                    host=record.host or lease.host,
+                    name=lease.host,
+                ):
+                    filled += 1
+                # An address that moved is only adopted when nothing else owns
+                # it: two devices sharing one IP would merge into one record.
+                if (
+                    lease.ip
+                    and record.ip != lease.ip
+                    and registry.find(ip=lease.ip) is None
+                ):
+                    registry.upsert(
+                        Observation(
+                            source=SOURCE_LEASE,
+                            kind="dhcp",
+                            detail=lease.host or lease.ip,
+                            host=lease.host,
+                            ip=lease.ip,
+                            mac=record.mac or lease.mac,
+                            unique_instance=False,
+                        )
+                    )
+                if record.vendor is None and record.mac:
+                    record.vendor = vendor_for_mac(record.mac)
+                registry._reindex(record)  # noqa: SLF001 - identity changed
+
+        self.registry.normalize_names()
+        if leases:
+            await self._async_save()
+        return {
+            "total": len(leases),
+            "matched": matched,
+            "added": added,
+            "filled": filled,
+            "skipped": len(skipped),
+            "skipped_ips": skipped[:20],
+        }
 
     # ------------------------------------------------------------------ views
 

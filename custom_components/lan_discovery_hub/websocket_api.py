@@ -27,6 +27,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_catalog)
     websocket_api.async_register_command(hass, websocket_catalog_refresh)
     websocket_api.async_register_command(hass, websocket_http_probe)
+    websocket_api.async_register_command(hass, websocket_import_leases)
 
 
 def _hub_or_error(connection: Any, msg: dict[str, Any]) -> Any:
@@ -230,4 +231,27 @@ async def websocket_http_probe(
     from .identity import probe_http  # noqa: PLC0415 - keep import graph flat
 
     result = await probe_http(hass, msg["ip"], int(msg["port"]))
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/import_leases",
+        vol.Required("text"): str,
+        vol.Optional("add_new", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def websocket_import_leases(
+    hass: HomeAssistant, connection: Any, msg: dict[str, Any]
+) -> None:
+    """Apply a DHCP table copied out of the router."""
+    hub = _hub_or_error(connection, msg)
+    if hub is None:
+        return
+    text = msg["text"]
+    if len(text) > 512_000:
+        connection.send_error(msg["id"], "too_large", "table too large")
+        return
+    result = await hub.async_import_leases(text, bool(msg.get("add_new")))
     connection.send_result(msg["id"], result)

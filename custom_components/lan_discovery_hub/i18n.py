@@ -25,6 +25,7 @@ STRINGS: dict[str, dict[str, str]] = {
     "channel.ble": {EN: "Bluetooth device", ZH: "蓝牙设备"},
     "channel.serial": {EN: "Serial device", ZH: "串口设备"},
     "channel.arp": {EN: "LAN · ARP neighbour", ZH: "局域网 · ARP 邻居"},
+    "channel.lease": {EN: "LAN · DHCP lease", ZH: "局域网 · 路由器租约"},
     "channel.none": {EN: "Uncategorised", ZH: "未分类"},
     "channel.disabled": {EN: "not enabled", ZH: "未启用"},
     "channel.ble_no_scanner": {
