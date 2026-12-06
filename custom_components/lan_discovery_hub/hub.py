@@ -31,8 +31,10 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SOURCES,
     EVENT_DEVICE_FOUND,
+    EVENT_LEDGER_CHANGED,
     EVENT_SCAN_FINISHED,
     EXTRA_MDNS_TYPES,
+    LIVE_EVENT_DELAY,
     PROBE_PORTS,
     SOURCE_ARP,
     SOURCE_BLE,
@@ -119,6 +121,7 @@ class DiscoveryHub:
         self._unsub_first_scan: Any = None
         self._save_unsub: Any = None
         self._notify_unsub: Any = None
+        self._change_unsub: Any = None
         self._scan_lock = asyncio.Lock()
 
         self._installed_domains: set[str] = set()
@@ -209,6 +212,7 @@ class DiscoveryHub:
             self._unsub_first_scan,
             self._save_unsub,
             self._notify_unsub,
+            self._change_unsub,
         ):
             if unsub:
                 unsub()
@@ -216,6 +220,7 @@ class DiscoveryHub:
         self._unsub_first_scan = None
         self._save_unsub = None
         self._notify_unsub = None
+        self._change_unsub = None
 
         if self._mdns is not None:
             await self._mdns.async_stop()
@@ -310,6 +315,30 @@ class DiscoveryHub:
         self._save_unsub = None
         await self._async_save()
 
+    def _schedule_change_event(self) -> None:
+        """Announce ledger movement once the burst has settled.
+
+        An mDNS sweep, an ARP read and a full /24 probe all land here within a
+        second of each other, so firing per observation would push dozens of
+        events at an open panel and re-render it mid-interaction. One coalesced
+        event two seconds later is enough for the panel to reload itself.
+        """
+        if self._change_unsub is not None:
+            return
+        self._change_unsub = async_call_later(
+            self.hass, LIVE_EVENT_DELAY, self._async_fire_change
+        )
+
+    async def _async_fire_change(self, _now: Any = None) -> None:
+        self._change_unsub = None
+        self.hass.bus.async_fire(
+            EVENT_LEDGER_CHANGED,
+            {
+                "total": len(self.registry.records),
+                "scanning": self.scanning,
+            },
+        )
+
     # ---------------------------------------------------------------- scanning
 
     async def _async_first_scan(self, _now: Any = None) -> None:
@@ -367,6 +396,9 @@ class DiscoveryHub:
         # back up, otherwise the ledger stays silent until something new shows
         # up. The same notification id means this updates rather than stacks.
         self._schedule_notification()
+        # Pruning and noise removal happen without an observation, so a finished
+        # round always announces itself even if nothing new arrived.
+        self._schedule_change_event()
 
     async def _async_collect_serial(self) -> None:
         """Feed serial/USB adapters mapped into the container."""
@@ -503,6 +535,10 @@ class DiscoveryHub:
             self._schedule_notification()
 
         self._schedule_save()
+        # A device already in the ledger can still change identity (a new mDNS
+        # service, a hostname from a lease, a port opening up), so every fold
+        # notifies the panel, not just the ones that create a record.
+        self._schedule_change_event()
 
     def _async_apply_match(
         self, record: DeviceRecord, observation: Observation

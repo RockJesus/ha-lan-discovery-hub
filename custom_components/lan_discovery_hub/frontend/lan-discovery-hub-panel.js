@@ -40,6 +40,9 @@ const STRINGS = {
     "lease_empty": "No device row found in the pasted text.",
     "lease_done": "{matched} of {total} leases matched · {filled} got a hostname · {added} added · {skipped} skipped",
     "lease_failed": "Import failed: {err}",
+    "live_new": "{count} new device(s) just appeared on the network.",
+    "live_live": "Live",
+    "live_hint": "The panel follows zeroconf announcements, so devices show up here without pressing rescan.",
     "sweeping": "Sweeping the whole subnet…",
     "scanning": "Scanning…",
     "scan_done": "Scan finished",
@@ -152,6 +155,9 @@ const STRINGS = {
     "lease_empty": "粘贴的内容里没有识别出设备行。",
     "lease_done": "{total} 条租约，匹配 {matched} 台 · 补上主机名 {filled} 台 · 新增 {added} 台 · 跳过 {skipped} 条",
     "lease_failed": "导入失败：{err}",
+    "live_new": "刚刚在局域网里发现 {count} 台新设备。",
+    "live_live": "实时",
+    "live_hint": "面板会跟随 zeroconf 公告自动更新，不用再点扫描。",
     "sweeping": "正在全网段扫描…",
     "scanning": "正在扫描…",
     "scan_done": "扫描完成",
@@ -243,6 +249,10 @@ class LanDiscoveryHubPanel extends HTMLElement {
     this._picking = null;
     this._leasing = null;
     this._catalog = {};
+    this._liveUnsub = null;
+    this._liveTimer = null;
+    this._newIds = new Set();
+    this._newCount = 0;
     this._render();
   }
 
@@ -273,7 +283,70 @@ class LanDiscoveryHubPanel extends HTMLElement {
     if (!this._loaded && hass) {
       this._loaded = true;
       this._load();
+      this._subscribeLive();
     }
+  }
+
+  /** Follow the hub's coalesced ledger event so devices appear on their own.
+   *
+   * The backend already browses zeroconf continuously; without a subscription
+   * the panel only reflected that after a manual reload, which is why a phone
+   * joining the Wi-Fi never showed up until someone pressed rescan.
+   */
+  _subscribeLive() {
+    const connection = this._hass && this._hass.connection;
+    if (this._liveUnsub || !connection || !connection.subscribeEvents) return;
+    try {
+      const pending = connection.subscribeEvents(
+        () => this._queueLiveReload(),
+        "lan_discovery_hub_ledger_changed"
+      );
+      if (pending && typeof pending.then === "function") {
+        pending
+          .then((unsub) => {
+            this._liveUnsub = typeof unsub === "function" ? unsub : null;
+          })
+          .catch((err) => console.warn("live subscribe failed", err));
+      } else if (typeof pending === "function") {
+        this._liveUnsub = pending;
+      }
+    } catch (err) {
+      console.warn("live subscribe failed", err);
+    }
+  }
+
+  _unsubscribeLive() {
+    const unsub = this._liveUnsub;
+    this._liveUnsub = null;
+    if (typeof unsub === "function") {
+      try {
+        unsub();
+      } catch (err) {
+        console.warn("live unsubscribe failed", err);
+      }
+    }
+  }
+
+  _queueLiveReload() {
+    if (this._liveTimer) return;
+    this._liveTimer = setTimeout(() => {
+      this._liveTimer = null;
+      this._liveReload();
+    }, 700);
+  }
+
+  async _liveReload() {
+    // Never yank the list out from under an open dialog or an in-flight action.
+    if (this._busy || this._picking || this._confirm || this._renaming || this._leasing) return;
+    const before = new Set((this._devices || []).map((device) => device.device_id));
+    await this._load();
+    const fresh = (this._devices || []).filter(
+      (device) => !before.has(device.device_id) && !device.ignored
+    );
+    if (!fresh.length) return;
+    this._newIds = new Set(fresh.map((device) => device.device_id));
+    this._newCount = fresh.length;
+    this._render();
   }
 
   connectedCallback() {
@@ -282,6 +355,11 @@ class LanDiscoveryHubPanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    if (this._liveTimer) {
+      clearTimeout(this._liveTimer);
+      this._liveTimer = null;
+    }
+    this._unsubscribeLive();
     if (this._onResize) {
       window.removeEventListener("resize", this._onResize);
       this._onResize = null;
@@ -776,6 +854,12 @@ class LanDiscoveryHubPanel extends HTMLElement {
         .meta { color: var(--secondary-text-color); font-size:12px; }
         .msg { margin: 8px 0 12px; padding:8px 10px; border-radius:8px; background: var(--secondary-background-color); font-size:13px; }
         .empty { padding: 24px 6px; color: var(--secondary-text-color); }
+        .live-chip { font-size:11px; color:#0b8043; border:1px solid rgba(11,128,67,.45);
+                     border-radius:999px; padding:1px 8px; white-space:nowrap; }
+        .msg.live { background: rgba(30,136,229,.12); display:flex; align-items:center; gap:10px; }
+        .msg.live button { padding:2px 8px; font-size:12px; }
+        tr.fresh td { background: rgba(30,136,229,.09); }
+        .devcard.fresh { box-shadow: 0 0 0 1px rgba(30,136,229,.55), var(--ha-card-box-shadow, 0 1px 2px rgba(0,0,0,.1)); }
         .acts { display:flex; gap:6px; flex-wrap:nowrap; }
         .acts button { padding: 4px 9px; font-size: 12px; white-space: nowrap; }
         .modal { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex;
@@ -827,6 +911,7 @@ class LanDiscoveryHubPanel extends HTMLElement {
         })}
         ${this._meta?.last_scan ? this._t("last_scan", { time: this._meta.last_scan }) : ""}
         ${this._busy ? this._t("busy") : ""}
+        <span class="live-chip" title="${this._t("live_hint")}">● ${this._t("live_live")}</span>
       </div>
       <div class="cards">
         <div class="card"><div class="n">${counts.configured ?? 0}</div><div class="l">${this._t("state_configured")}</div></div>
@@ -850,6 +935,7 @@ class LanDiscoveryHubPanel extends HTMLElement {
         </label>
       </div>
       ${this._message ? `<div class="msg">${this._message}</div>` : ""}
+      ${this._newCount ? `<div class="msg live">${this._t("live_new", { count: this._newCount })}<button class="ghost" data-act="live-clear">${this._t("cancel")}</button></div>` : ""}
       ${this._error ? `<div class="msg">${this._t("load_failed", { error: this._error })}</div>` : ""}
       ${
         rows.length === 0
@@ -1010,7 +1096,7 @@ class LanDiscoveryHubPanel extends HTMLElement {
     const evidence = device.match_evidence
       ? `${device.match_evidence}${device.match_support > 1 ? this._t("support", { count: device.match_support }) : ""}`
       : device.repo || "—";
-    return `<div class="devcard">
+    return `<div class="devcard${this._newIds && this._newIds.has(device.device_id) ? " fresh" : ""}">
       <div class="top">
         <span class="n">${device.name}${device.ignored ? ` <span class="badge" style="background:#788">${this._t("ignored")}</span>` : ""}</span>
         ${this._badge(device)}
@@ -1029,7 +1115,8 @@ class LanDiscoveryHubPanel extends HTMLElement {
 
   _row(device) {
     const last = device.last_seen ? new Date(device.last_seen).toLocaleString() : "";
-    return `<tr>
+    const fresh = this._newIds && this._newIds.has(device.device_id) ? "fresh" : "";
+    return `<tr class="${fresh}">
       <td>
         <div class="name">${device.name}${device.ignored ? ` <span class="badge" style="background:#788">${this._t("ignored")}</span>` : ""}</div>
         <div class="meta">${this._ident(device) || device.detail_line || ""}</div>
@@ -1184,6 +1271,12 @@ class LanDiscoveryHubPanel extends HTMLElement {
     const device = id ? this._deviceById(id) : null;
 
     if (act === "back") return this._goBack();
+    if (act === "live-clear") {
+      this._newIds = new Set();
+      this._newCount = 0;
+      this._render();
+      return undefined;
+    }
     if (act === "scan") return this._scan(false);
     if (act === "sweep") return this._scan(true);
     if (act === "integrations") {

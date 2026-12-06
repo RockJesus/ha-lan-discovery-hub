@@ -24,7 +24,12 @@ _LOGGER = logging.getLogger(__name__)
 # types compiled into its matcher table, so devices on types core does not know
 # (printers, NAS boxes, vendor SDKs) never surface there.
 META_TYPE = "_services._dns-sd._udp.local."
-MAX_DYNAMIC_TYPES = 80
+# The meta query is the real zeroconf coverage story: it enumerates every
+# service type the network actually announces, so printers, NAS boxes and
+# vendor SDKs that core's table never mentions still get a browser. A busy
+# household with IoT gear easily runs past 100 types, so the cap is set well
+# above what a normal LAN produces rather than at the old 80.
+MAX_DYNAMIC_TYPES = 200
 
 MAC_TXT_KEYS = ("mac", "macaddress", "mac_address", "hwaddr", "device_mac", "mid")
 RESOLVE_TIMEOUT_MS = 2500

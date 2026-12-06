@@ -34,7 +34,9 @@
 ## 三个扫描通道
 
 - **mDNS**：复用 HA 自己的 zeroconf 实例，浏览 core 生成表里的全部服务类型，
-  外加 `_smb` / `_http` / `_https` / `_afpovertcp` / `_nfs` / `_ssh` 等官方不映射的类型。
+  外加 `_smb` / `_http` / `_https` / `_afpovertcp` / `_nfs` / `_ssh` 等官方不映射的类型；
+  再通过 `_services._dns-sd._udp` 元查询把网络上实际在用的服务类型全部追加订阅
+  （上限 200 种），所以打印机、NAS、厂商 SDK 这类 core 表里没有的设备也能被发现。
 - **SSDP / UPnP**：主动 `M-SEARCH`（`ssdp:all` + 常用 ST），并读取 device description
   拿到 friendlyName / manufacturer / model。不占用 1900 端口，不与官方 ssdp 抢 socket。
 - **TCP 探测 + ARP 缓存**：对已发现的 IP 试 15 个常见端口做指纹，并读取
@@ -59,6 +61,10 @@
 
 侧栏 **局域网发现**：设备列表（名称 / IP / MAC / 协议 / 建议集成 / 状态），
 支持按名称、IP、MAC、集成筛选，可重新扫描、全网段扫描、标记已处理、移除。
+
+面板是实时的：zeroconf 一有公告、ARP 或租约导入改动了台账，后端会把变化合并成
+一条事件推给前端，面板自己刷新（约 0.7 秒去抖），新出现的设备带底色高亮并提示
+「刚刚发现 N 台新设备」，不需要手动点重新扫描。弹窗打开期间不会被打断。
 
 `sensor.lan_discovery_hub_discovered_devices` 只保留汇总数字与需要关注的设备，
 完整清单在面板里。

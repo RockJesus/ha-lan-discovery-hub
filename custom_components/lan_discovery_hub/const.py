@@ -96,6 +96,11 @@ DEFAULT_IGNORED_TYPES: Final = [
 # Events
 EVENT_DEVICE_FOUND: Final = "lan_discovery_hub_device_found"
 EVENT_SCAN_FINISHED: Final = "lan_discovery_hub_scan_finished"
+# Coalesced "the ledger moved" signal. Every channel folds into the registry
+# through the same path, so one debounced event keeps an open panel in sync
+# without the frontend having to poll or to know which scanner fired.
+EVENT_LEDGER_CHANGED: Final = "lan_discovery_hub_ledger_changed"
+LIVE_EVENT_DELAY: Final = 2.0
 
 # Services
 SERVICE_SCAN: Final = "scan"
