@@ -98,6 +98,10 @@ class SerialScanner:
         self._on_observation = on_observation
         self.available = False
         self.reason: str | None = None
+        # snapshot() walks /dev and /sys, so it only ever runs in the executor.
+        # The keys are cached here so pruning does not trigger a second walk
+        # from the event loop.
+        self._last_keys: set[str] = set()
 
     async def async_start(self) -> None:
         """Check whether the container can see serial devices at all."""
@@ -167,8 +171,9 @@ class SerialScanner:
                     },
                 )
             )
+        self._last_keys = {obs.service_key for obs in out}
         return out
 
     def active_keys(self) -> set[str]:
-        """Service keys for the adapters currently present."""
-        return {obs.service_key for obs in self.snapshot()}
+        """Service keys from the last snapshot, without touching the filesystem."""
+        return set(self._last_keys)

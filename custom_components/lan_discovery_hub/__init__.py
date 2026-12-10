@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 import logging
 from pathlib import Path
 
@@ -18,6 +16,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
+from homeassistant.loader import async_get_integration
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -105,14 +104,18 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-def _manifest_version() -> str:
-    """Read our own version; runs in the executor, never in the event loop."""
+async def _async_version(hass: HomeAssistant) -> str:
+    """Our version, taken from the loader's already parsed integration.
+
+    Reading manifest.json by hand meant touching the filesystem during setup;
+    the loader has parsed the same file to load us, so asking it costs nothing
+    and removes the last manifest read from this integration.
+    """
     try:
-        return json.loads(
-            (Path(__file__).parent / "manifest.json").read_text(encoding="utf-8")
-        ).get("version", "0")
-    except Exception:  # noqa: BLE001 - a missing manifest is not fatal here
+        integration = await async_get_integration(hass, DOMAIN)
+    except Exception:  # noqa: BLE001 - a missing integration must not block the panel
         return "0"
+    return str(integration.version or "0")
 
 
 async def _async_register_panel(hass: HomeAssistant) -> None:
@@ -138,7 +141,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
     # Bust the browser's module cache on every release: a custom panel's
     # module_url is a stable path, so without a version the browser keeps
     # rendering the previous build (observed on a real instance after 0.3.6).
-    version = await hass.async_add_executor_job(_manifest_version)
+    version = await _async_version(hass)
     module_url = f"{PANEL_MODULE_URL}?v={version}"
 
     try:

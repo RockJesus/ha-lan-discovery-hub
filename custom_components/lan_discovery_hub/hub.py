@@ -482,7 +482,9 @@ class DiscoveryHub:
             )
 
     async def _async_sweep_subnet(self) -> None:
-        prefix = local_prefix()
+        # local_prefix() opens a UDP socket and connects it to learn the
+        # outbound address; that is a blocking syscall pair on the loop thread.
+        prefix = await self.hass.async_add_executor_job(local_prefix)
         if not prefix:
             _LOGGER.warning("无法确定本机网段，跳过全网段扫描")
             return
