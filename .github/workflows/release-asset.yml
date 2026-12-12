@@ -15,7 +15,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build release asset
-        run: zip -r -q lan_discovery_hub.zip hacs.json README.md custom_components/lan_discovery_hub
+        run: |
+          cd custom_components/lan_discovery_hub
+          zip -r -q "$GITHUB_WORKSPACE/lan_discovery_hub.zip" . -x "*/__pycache__/*"
 
       - name: Attach asset to release
         uses: softprops/action-gh-release@v2
